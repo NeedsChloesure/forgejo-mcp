@@ -141,7 +141,7 @@ export function registerRepoTools(
     {
       title: 'Create a repository',
       description:
-        'Create a repository in the token user account, or in an organisation with org.',
+        'Create a repository in the token user account, or in an organisation with org. The repository is private unless public is explicitly set to true.',
       inputSchema: {
         name: z.string().trim().min(1).max(100).describe('Repository name.'),
         org: z
@@ -151,7 +151,12 @@ export function registerRepoTools(
           .optional()
           .describe('Organisation login; omit to create under the token user.'),
         description: z.string().max(2000).optional(),
-        private: z.boolean().optional().describe('Default false.'),
+        public: z
+          .boolean()
+          .optional()
+          .describe(
+            'Make the repository publicly visible. Defaults to false, so new repositories are private unless this is explicitly true.',
+          ),
         auto_init: z
           .boolean()
           .optional()
@@ -165,11 +170,14 @@ export function registerRepoTools(
         readme: z.string().optional().describe('README template name.'),
       },
     },
-    async ({ org, ...body }) => {
+    async ({ org, public: isPublic, ...body }) => {
       const path = org
         ? `/api/v1/orgs/${seg(org)}/repos`
         : '/api/v1/user/repos'
-      return client.json(path, { method: 'POST', body })
+      return client.json(path, {
+        method: 'POST',
+        body: { ...body, private: isPublic !== true },
+      })
     },
   )
 
