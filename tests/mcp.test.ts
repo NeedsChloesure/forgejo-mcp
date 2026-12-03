@@ -106,6 +106,19 @@ const mock = Bun.serve({
         html_url: 'https://git.example/o/r/src/branch/main/README.md',
       })
 
+    if (
+      request.method === 'POST' &&
+      (url.pathname === '/api/v1/user/repos' ||
+        url.pathname === '/api/v1/orgs/o/repos')
+    )
+      return json(
+        {
+          full_name: `chloe/${body?.name}`,
+          private: body?.private ?? null,
+        },
+        201,
+      )
+
     if (url.pathname === '/api/v1/admin/users') return json([{ login: 'admin' }])
 
     return json({ message: `unexpected ${request.method} ${url.pathname}` }, 404)
@@ -251,6 +264,35 @@ test('creating an issue forwards a validated JSON body', async () => {
     (entry) => entry.method === 'POST' && entry.path === '/api/v1/repos/o/r/issues',
   )
   expect(sent?.body).toEqual({ title: 'Hello from a model' })
+})
+
+test('creating a repository is private unless public is requested', async () => {
+  const created = await rpc('forgejo_create_repo', {
+    name: 'secret',
+    description: 'internal',
+  })
+  expect(created.isError).toBe(false)
+  expect(recorded.at(-1)?.path).toBe('/api/v1/user/repos')
+  expect(recorded.at(-1)?.body).toEqual({
+    name: 'secret',
+    description: 'internal',
+    private: true,
+  })
+
+  const open = await rpc('forgejo_create_repo', {
+    name: 'open-source',
+    public: true,
+  })
+  expect(open.isError).toBe(false)
+  expect(recorded.at(-1)?.body).toEqual({
+    name: 'open-source',
+    private: false,
+  })
+
+  const inOrg = await rpc('forgejo_create_repo', { name: 'team', org: 'o' })
+  expect(inOrg.isError).toBe(false)
+  expect(recorded.at(-1)?.path).toBe('/api/v1/orgs/o/repos')
+  expect(recorded.at(-1)?.body).toEqual({ name: 'team', private: true })
 })
 
 test('reading a file decodes base64 to text', async () => {
