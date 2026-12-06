@@ -1,10 +1,11 @@
 /**
  * Forgejo REST client.
  *
- * The Worker stores no credentials: the caller's `Authorization` header is
+ * API calls store no credentials: the caller's `Authorization` header is
  * forwarded verbatim to Forgejo, so every request runs as that token's user
  * and is limited by that token's scopes. Nothing here may log or echo the
- * header value.
+ * header value. A clone link keeps its own copy of the token in a Durable
+ * Object until it expires (see `src/links`).
  */
 
 const USER_AGENT = 'forgejo-mcp-worker/0.1'
@@ -97,6 +98,16 @@ function allowedHosts(raw: string | undefined): string[] {
         return entry
       }
     })
+}
+
+/**
+ * The bare token from a `Bearer` or `token` Authorization header. A clone link
+ * re-sends the credential as HTTP Basic, which needs the token itself.
+ */
+export function tokenFromAuthorization(raw: string | null): string | null {
+  if (!raw) return null
+  const match = /^(?:Bearer|token)\s+(\S+)$/i.exec(raw.trim())
+  return match?.[1] ? match[1] : null
 }
 
 function normalizeAuthorization(raw: string | null): string | null {

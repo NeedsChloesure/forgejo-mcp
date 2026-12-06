@@ -7,6 +7,20 @@
   "observability": {
     "enabled": true
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CLONE_LINKS",
+        "class_name": "CloneLink"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["CloneLink"]
+    }
+  ],
   "vars": {
     "FORGEJO_BASE_URL": "https://git.beautiful.computer"
   }

@@ -1,10 +1,14 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { inspectConfig, resolveClient, type ForgejoEnv } from './forgejo/client'
+import { inspectConfig, resolveClient } from './forgejo/client'
+import { registerGitRoutes, type GitEnv } from './git/proxy'
 import { buildServer } from './mcp/server'
 
-const app = new Hono<{ Bindings: ForgejoEnv }>()
+// The Durable Object must be exported from the Worker entrypoint.
+export { CloneLink } from './links/durable'
+
+const app = new Hono<{ Bindings: GitEnv }>()
 
 app.use(
   '/mcp',
@@ -26,7 +30,10 @@ app.use(
 
 app.all('/mcp', async (c) => {
   const client = resolveClient(c.env, c.req.raw)
-  const server = buildServer(client)
+  const server = buildServer(client, {
+    origin: new URL(c.req.url).origin,
+    env: c.env,
+  })
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -46,6 +53,10 @@ app.all('/mcp', async (c) => {
     )
   }
 })
+
+// Git smart HTTP through a minted clone link. Registered before the MCP routes
+// so `/git/*` never depends on a bearer token or on the instance allowlist.
+registerGitRoutes(app)
 
 app.get('/health', (c) =>
   c.json({
@@ -84,14 +95,15 @@ app.get('/', (c) =>
   c.json({
     service: 'forgejo-mcp',
     description:
-      'MCP proxy for the Forgejo REST API. Credentials are never stored: the client Authorization header is forwarded to Forgejo.',
+      'MCP proxy for the Forgejo REST API. API calls store no credentials: the client Authorization header is forwarded to Forgejo. A minted clone link keeps its token in a Durable Object until it expires.',
     endpoint: '/mcp',
     transport: 'streamable-http',
     session: 'stateless',
+    clone_links: '/git/<link>/info/refs, /git/<link>/git-upload-pack, /git/<link>/git-receive-pack',
     auth: 'Authorization: Bearer <forgejo token>',
     health: '/health',
     readiness: '/heal',
-    tools: 61,
+    tools: 63,
   }),
 )
 
