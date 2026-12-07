@@ -103,7 +103,7 @@ app.get('/', (c) =>
     auth: 'Authorization: Bearer <forgejo token>',
     health: '/health',
     readiness: '/heal',
-    tools: 63,
+    tools: 64,
   }),
 )
 

@@ -36,6 +36,8 @@ export interface RequestOptions {
   rawBody?: string
   accept?: string
   contentType?: string
+  /** Raw `Range` header, used by byte-windowed job-log reads. */
+  range?: string
 }
 
 export interface ListMeta {
@@ -305,6 +307,8 @@ function hintFor(status: number): string | undefined {
       return 'Not found. Check owner, repo and identifiers, and that the token can see private resources.'
     case 409:
       return 'Forgejo reported a conflict; the resource may already exist or have changed.'
+    case 416:
+      return 'The requested byte range is past the end of the content. Start again at offset 0.'
     case 422:
       return 'Forgejo rejected the payload. Check required fields and value formats.'
     case 429:
@@ -354,6 +358,8 @@ export class ForgejoClient {
       'User-Agent': USER_AGENT,
       Authorization: this.authorization,
     })
+    if (options.range) headers.set('Range', options.range)
+
     let body: string | undefined
     if (options.rawBody !== undefined) {
       body = options.rawBody

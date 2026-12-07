@@ -26,6 +26,12 @@ const issue = (number: number) => ({
   html_url: `https://git.example/o/r/issues/${number}`,
 })
 
+const jobLog =
+  Array.from(
+    { length: 120 },
+    (_, i) => `2026-12-04T03:52:15.${String(i).padStart(7, '0')}Z line ${i} of the job log`,
+  ).join('\n') + '\n'
+
 const mock = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -120,6 +126,76 @@ const mock = Bun.serve({
       )
 
     if (url.pathname === '/api/v1/admin/users') return json([{ login: 'admin' }])
+
+    // Forgejo returns job and artifact lists as a bare array, not an envelope.
+    if (
+      url.pathname === '/api/v1/repos/o/r/actions/runs/9/jobs' &&
+      request.method === 'GET'
+    )
+      return json([
+        {
+          id: 37,
+          run_id: 9,
+          attempt: 1,
+          name: 'build',
+          status: 'success',
+          task_id: 27,
+          html_url: 'https://git.example/o/r/actions/runs/9',
+        },
+      ])
+
+    // Filtered output is streamed: no Content-Length, no range support.
+    if (
+      url.pathname === '/api/v1/repos/o/r/actions/jobs/37/logs' &&
+      url.searchParams.get('q')
+    ) {
+      const bytes = new TextEncoder().encode(jobLog)
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes)
+          controller.close()
+        },
+      })
+      return new Response(body, {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      })
+    }
+
+    if (url.pathname === '/api/v1/repos/o/r/actions/jobs/37/logs') {
+      const bytes = new TextEncoder().encode(jobLog)
+      const range = request.headers.get('range')
+      const match = range ? /^bytes=(\d+)-(\d+)$/.exec(range) : null
+      if (match) {
+        const start = Number(match[1])
+        const end = Math.min(Number(match[2]), bytes.length - 1)
+        return new Response(bytes.subarray(start, end + 1), {
+          status: 206,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+          },
+        })
+      }
+      return new Response(jobLog, {
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': String(bytes.length),
+        },
+      })
+    }
+
+    // An instance or signed link that ignores Range: always byte 0, full body.
+    if (url.pathname === '/api/v1/repos/o/r/actions/jobs/39/logs')
+      return new Response(jobLog, {
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': String(new TextEncoder().encode(jobLog).length),
+        },
+      })
+
+    if (url.pathname === '/api/v1/repos/o/r/actions/jobs/38/logs')
+      return json({ message: 'logs have expired' }, 404)
 
     return json({ message: `unexpected ${request.method} ${url.pathname}` }, 404)
   },
@@ -319,6 +395,114 @@ test('list tools report pagination from X-Total-Count', async () => {
   expect(body.total).toBe(5)
   expect(body.page).toBe(1)
   expect(body.next_page).toBe(2)
+})
+
+test('run jobs are read from the bare array Forgejo returns', async () => {
+  const result = await rpc('forgejo_list_run_jobs', {
+    owner: 'o',
+    repo: 'r',
+    run_id: 9,
+  })
+  expect(result.isError).toBe(false)
+  const body = JSON.parse(result.text)
+  expect(body.jobs).toHaveLength(1)
+  expect(body.jobs[0]).toMatchObject({ id: 37, attempt: 1, name: 'build' })
+})
+
+/** Job-log results are a short header, a separator line, then raw text. */
+function splitLog(text: string): { header: string; log: string } {
+  const index = text.indexOf('\n---\n')
+  return { header: text.slice(0, index), log: text.slice(index + 5) }
+}
+
+test('job logs page through bytes until the log is complete', async () => {
+  let offset = 0
+  let collected = ''
+  for (let page = 0; page < 40; page++) {
+    const result = await rpc('forgejo_get_job_logs', {
+      owner: 'o',
+      repo: 'r',
+      job_id: 37,
+      offset,
+      max_bytes: 1000,
+    })
+    expect(result.isError).toBe(false)
+    const { header, log } = splitLog(result.text)
+    expect(header).toContain('job 37')
+    expect(new TextEncoder().encode(log).length).toBeLessThanOrEqual(1000)
+    collected += log
+    const next = /next_offset (\d+)/.exec(header)
+    if (!next) {
+      expect(header).toContain('complete')
+      break
+    }
+    offset = Number(next[1])
+  }
+  expect(collected).toBe(jobLog)
+})
+
+test('a whole job log arrives as plain text when it fits one window', async () => {
+  const result = await rpc('forgejo_get_job_logs', {
+    owner: 'o',
+    repo: 'r',
+    job_id: 37,
+  })
+  expect(result.isError).toBe(false)
+  const { header, log } = splitLog(result.text)
+  expect(header).toContain('complete')
+  expect(log).toContain('line 0 of the job log')
+  expect(log).toBe(jobLog)
+})
+
+test('a filtered log without a length is not reported as complete', async () => {
+  const result = await rpc('forgejo_get_job_logs', {
+    owner: 'o',
+    repo: 'r',
+    job_id: 37,
+    q: 'line',
+    max_bytes: 1000,
+  })
+  expect(result.isError).toBe(false)
+  const { header, log } = splitLog(result.text)
+  expect(header).toContain('of unknown')
+  expect(header).toContain('next_offset')
+  expect(log.length).toBeGreaterThan(0)
+})
+
+test('a response that ignores Range still advances the offset', async () => {
+  const first = await rpc('forgejo_get_job_logs', {
+    owner: 'o',
+    repo: 'r',
+    job_id: 39,
+    max_bytes: 1000,
+  })
+  expect(first.isError).toBe(false)
+  const page = splitLog(first.text)
+  const next = Number(/next_offset (\d+)/.exec(page.header)?.[1])
+  expect(next).toBeGreaterThan(0)
+
+  const second = await rpc('forgejo_get_job_logs', {
+    owner: 'o',
+    repo: 'r',
+    job_id: 39,
+    offset: next,
+    max_bytes: 1000,
+  })
+  expect(second.isError).toBe(false)
+  const continued = splitLog(second.text)
+  expect(continued.log.length).toBeGreaterThan(0)
+  expect(jobLog.startsWith(page.log + continued.log)).toBe(true)
+})
+
+test('an expired job log explains why it is gone', async () => {
+  const result = await rpc('forgejo_get_job_logs', {
+    owner: 'o',
+    repo: 'r',
+    job_id: 38,
+  })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('404')
+  expect(result.text).toContain('expired')
 })
 
 test('the escape hatch reaches user endpoints', async () => {

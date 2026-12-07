@@ -105,7 +105,7 @@ Cloudflare rejects larger request bodies before the Worker sees them.
   milestones, label assignment
 - **Pull requests**: list/get/create/edit, diff, changed files, reviews and line
   comments, commits, merge
-- **Actions**: workflow runs, run detail, jobs, dispatch, artifacts
+- **Actions**: workflow runs, run detail, jobs, job logs, dispatch, artifacts
 - **Notifications**: list and mark read
 - **Users and organisations**: profiles, orgs, members
 - **Wiki and packages**: list/read/write pages, list packages

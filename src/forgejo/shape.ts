@@ -257,14 +257,18 @@ export function pickJob(job: any): Json | null {
   if (!value) return null
   return {
     id: value.id ?? null,
+    run_id: value.run_id ?? null,
+    attempt: value.attempt ?? null,
     name: value.name ?? null,
     status: value.status ?? null,
     conclusion: value.conclusion ?? null,
     runner_name: value.runner_name ?? null,
-    started_at: value.started_at ?? null,
-    stopped_at: value.stopped_at ?? null,
+    started_at: value.started_at ?? value.started ?? null,
+    stopped_at: value.stopped_at ?? value.stopped ?? null,
+    html_url: value.html_url ?? null,
     steps: Array.isArray(value.steps)
       ? value.steps.map((step: Json) => ({
+          number: step.number ?? null,
           name: step.name ?? null,
           status: step.status ?? null,
           conclusion: step.conclusion ?? null,
